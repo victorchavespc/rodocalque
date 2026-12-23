@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId } from 'react';
 import { lerNumero } from '../formato';
 
 interface Base {
@@ -9,13 +9,11 @@ interface Base {
 }
 
 export function Texto({
-  rotulo, valor, mudar, dica, linhas, sugestoes, exemplo, tipo = 'text', acao,
+  rotulo, valor, mudar, dica, linhas, sugestoes, exemplo,
 }: Base & {
   linhas?: number;
   sugestoes?: readonly string[];
   exemplo?: string;
-  tipo?: 'text' | 'date' | 'time';
-  acao?: ReactNode;
 }) {
   const id = useId();
   const comum = {
@@ -32,9 +30,8 @@ export function Texto({
         {linhas ? (
           <textarea rows={linhas} {...comum} />
         ) : (
-          <input type={tipo} list={sugestoes ? `${id}-l` : undefined} autoComplete="off" {...comum} />
+          <input list={sugestoes ? `${id}-l` : undefined} autoComplete="off" {...comum} />
         )}
-        {acao}
       </div>
       {sugestoes && (
         <datalist id={`${id}-l`}>
@@ -135,14 +132,5 @@ export function Selecao<T extends string>({
       </select>
       {dica && <p className="dica">{dica}</p>}
     </div>
-  );
-}
-
-export function Marcar({ rotulo, valor, mudar }: { rotulo: string; valor: boolean; mudar: (v: boolean) => void }) {
-  return (
-    <label className="marcar">
-      <input type="checkbox" checked={valor} onChange={(e) => mudar(e.target.checked)} />
-      <span>{rotulo}</span>
-    </label>
   );
 }

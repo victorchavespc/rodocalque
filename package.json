@@ -1,6 +1,6 @@
 {
   "name": "rodocalque",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Assistente de laudo de acidente de trânsito: checklist de campo, estimativa de velocidade e texto do laudo.",

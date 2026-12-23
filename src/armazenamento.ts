@@ -1,9 +1,8 @@
-/** Guarda os casos só neste aparelho (localStorage). Nada é enviado pela rede. */
+/** Guarda os acidentes só neste aparelho (localStorage). Nada é enviado pela rede. */
 
-import { lerCaso, type Ajustes, type Caso, type Coeficiente } from './caso/caso';
+import { lerAcidente, type Acidente, type Coeficiente } from './analise/acidente';
 
-const CASO = 'rodocalque:caso:';
-const AJUSTES = 'rodocalque:ajustes';
+const ACIDENTE = 'rodocalque:acidente:';
 const COEFICIENTES = 'rodocalque:coeficientes';
 
 const ler = (chave: string): unknown => {
@@ -24,58 +23,41 @@ const gravar = (chave: string, valor: unknown): boolean => {
   }
 };
 
-export function listarCasos(): Caso[] {
+export function listarAcidentes(): Acidente[] {
   try {
     return Object.keys(localStorage)
-      .filter((k) => k.startsWith(CASO))
-      .flatMap((k) => lerCaso(ler(k)) ?? [])
+      .filter((k) => k.startsWith(ACIDENTE))
+      .flatMap((k) => lerAcidente(ler(k)) ?? [])
       .sort((a, b) => b.alteradoEm - a.alteradoEm);
   } catch {
     return [];
   }
 }
 
-export const abrirCaso = (id: string): Caso | null => lerCaso(ler(CASO + id));
-export const salvarCaso = (c: Caso): boolean => gravar(CASO + c.id, c);
-export const apagarCaso = (id: string): void => localStorage.removeItem(CASO + id);
-export const ehChaveDoCaso = (chave: string | null, id: string): boolean => chave === CASO + id;
+export const abrirAcidente = (id: string): Acidente | null => lerAcidente(ler(ACIDENTE + id));
+export const salvarAcidente = (a: Acidente): boolean => gravar(ACIDENTE + a.id, a);
+export const apagarAcidente = (id: string): void => localStorage.removeItem(ACIDENTE + id);
+export const ehChaveDoAcidente = (chave: string | null, id: string): boolean => chave === ACIDENTE + id;
 
 const texto = (v: unknown): string => (typeof v === 'string' ? v : '');
-
-const lerAjustes = (v: unknown): Ajustes => {
-  const o = (v ?? {}) as Record<string, unknown>;
-  return { nome: texto(o.nome), cadastro: texto(o.cadastro), cidade: texto(o.cidade) };
-};
 const lerCoeficientes = (v: unknown): Coeficiente[] =>
   (Array.isArray(v) ? v : [])
     .filter((x) => x && typeof x === 'object' && typeof x.id === 'string')
-    .map((x) => ({
-      id: x.id, descricao: texto(x.descricao), min: texto(x.min), max: texto(x.max), fonte: texto(x.fonte),
-    }));
+    .map((x) => ({ id: x.id, descricao: texto(x.descricao), min: texto(x.min), max: texto(x.max), fonte: texto(x.fonte) }));
 
-export const abrirAjustes = (): Ajustes => lerAjustes(ler(AJUSTES));
-export const salvarAjustes = (a: Ajustes): boolean => gravar(AJUSTES, a);
 export const abrirCoeficientes = (): Coeficiente[] => lerCoeficientes(ler(COEFICIENTES));
 export const salvarCoeficientes = (c: Coeficiente[]): boolean => gravar(COEFICIENTES, c);
 
 /* ---------- Arquivos ---------- */
 
-export interface Copia {
-  tipo: 'rodocalque-copia';
-  casos: Caso[];
-  ajustes: Ajustes;
-  coeficientes: Coeficiente[];
-}
-
-export const copiaCompleta = (): Copia => ({
+export const copiaCompleta = () => ({
   tipo: 'rodocalque-copia',
-  casos: listarCasos(),
-  ajustes: abrirAjustes(),
+  acidentes: listarAcidentes(),
   coeficientes: abrirCoeficientes(),
 });
 
-/** Lê um arquivo exportado: um caso ou a cópia completa. Null se não for do RodoCalque. */
-export function lerArquivo(conteudo: string): { casos: Caso[]; copia?: Pick<Copia, 'ajustes' | 'coeficientes'> } | null {
+/** Lê um arquivo exportado: um acidente ou a cópia completa. Null se não for do RodoCalque. */
+export function lerArquivo(conteudo: string): { acidentes: Acidente[]; coeficientes: Coeficiente[] } | null {
   let bruto: unknown;
   try {
     bruto = JSON.parse(conteudo);
@@ -83,17 +65,14 @@ export function lerArquivo(conteudo: string): { casos: Caso[]; copia?: Pick<Copi
     return null;
   }
   const o = bruto as Record<string, unknown> | null;
-  if (o?.tipo === 'rodocalque-copia' && Array.isArray(o.casos))
-    return {
-      casos: o.casos.flatMap((c) => lerCaso(c) ?? []),
-      copia: { ajustes: lerAjustes(o.ajustes), coeficientes: lerCoeficientes(o.coeficientes) },
-    };
-  const caso = lerCaso(bruto);
-  return caso ? { casos: [caso] } : null;
+  if (o?.tipo === 'rodocalque-copia' && Array.isArray(o.acidentes))
+    return { acidentes: o.acidentes.flatMap((a) => lerAcidente(a) ?? []), coeficientes: lerCoeficientes(o.coeficientes) };
+  const a = lerAcidente(bruto);
+  return a ? { acidentes: [a], coeficientes: [] } : null;
 }
 
-export function baixar(nome: string, conteudo: string, tipo: string): void {
-  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+export function baixar(nome: string, conteudo: string): void {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = nome;
@@ -103,8 +82,8 @@ export function baixar(nome: string, conteudo: string, tipo: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export const nomeDeArquivo = (c: Caso, extensao: string): string =>
-  `rodocalque-${(c.numero || c.natureza || c.id).trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60)}.${extensao}`;
+export const nomeDeArquivo = (a: Acidente): string =>
+  `rodocalque-${(a.titulo.trim() || a.id).replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60)}.json`;
 
 /** Copia com formatação; se a API recusar, usa a seleção da própria página. */
 export async function copiarFormatado(html: string, puro: string): Promise<boolean> {

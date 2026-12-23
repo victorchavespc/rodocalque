@@ -1,27 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  abrirAjustes, abrirCaso, abrirCoeficientes, apagarCaso, baixar, copiaCompleta, ehChaveDoCaso,
-  lerArquivo, listarCasos, nomeDeArquivo, salvarAjustes, salvarCaso, salvarCoeficientes,
+  abrirAcidente, abrirCoeficientes, apagarAcidente, baixar, copiaCompleta, copiarFormatado, ehChaveDoAcidente,
+  lerArquivo, listarAcidentes, nomeDeArquivo, salvarAcidente, salvarCoeficientes,
 } from '../armazenamento';
-import { novoCaso, type Ajustes, type Caso, type Coeficiente } from '../caso/caso';
-import { pendencias, type Pendencia, type Secao } from '../caso/pendencias';
-import { dataCurta, hoje } from '../formato';
+import { novoAcidente, novoCalculo, novoId, type Acidente, type Calculo, type Coeficiente, type Tipo } from '../analise/acidente';
+import { NOME, avaliar, compararComLimite, velocidadeEmTexto, type Avaliacao, type Saida } from '../analise/avaliar';
+import { acidenteDeExemplo } from '../analise/exemplo';
+import { memorial, memorialEmHtml, memorialEmTexto } from '../analise/memorial';
+import { dataCurta, hoje, lerNumero, maiuscula, numero } from '../formato';
 import { VERSAO } from '../versao';
-import { AbaCampo } from './AbaCampo';
-import { AbaLaudo } from './AbaLaudo';
-import { AbaVelocidade } from './AbaVelocidade';
-import { Texto } from './campos';
-
-type Aba = 'campo' | 'velocidade' | 'laudo';
-const ABAS: [Aba, string][] = [['campo', 'Campo'], ['velocidade', 'Velocidade'], ['laudo', 'Laudo']];
-
-const ABA_DA_SECAO: Record<Exclude<Secao, 'ajustes'>, Aba> = {
-  exame: 'campo', isolamento: 'campo', local: 'campo', vestigios: 'campo', veiculos: 'campo',
-  vitimas: 'campo', velocidade: 'velocidade', fotos: 'laudo', redacao: 'laudo',
-};
-
-/** Altera uma cópia do caso; quem chama escreve direto no rascunho. */
-export type Mudar = (alterar: (rascunho: Caso) => void) => void;
+import { Numero, Texto } from './campos';
+import { Formulario, type Coeficientes } from './formularios';
+import { LinhaDoTempo, Quadro } from './graficos';
+import { QUANDO, SO_VALE_SE } from './textos';
 
 const ir = (rota: string) => {
   location.hash = rota;
@@ -30,7 +21,10 @@ const ir = (rota: string) => {
 function useRota(): string[] {
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
-    const f = () => setHash(location.hash);
+    const f = () => {
+      setHash(location.hash);
+      scrollTo(0, 0);
+    };
     addEventListener('hashchange', f);
     return () => removeEventListener('hashchange', f);
   }, []);
@@ -38,19 +32,14 @@ function useRota(): string[] {
 }
 
 export function App() {
-  const [ajustes, setAjustes] = useState<Ajustes>(abrirAjustes);
-  const [coeficientes, setCoeficientes] = useState<Coeficiente[]>(abrirCoeficientes);
-  const [falhaAoSalvar, setFalha] = useState(false);
-  const [pagina, id, aba] = useRota();
-
-  const mudarAjustes = (a: Ajustes) => {
-    setAjustes(a);
-    setFalha(!salvarAjustes(a));
-  };
-  const mudarCoeficientes = (c: Coeficiente[]) => {
-    setCoeficientes(c);
+  const [lista, setLista] = useState<Coeficiente[]>(abrirCoeficientes);
+  const [falha, setFalha] = useState(false);
+  const [pagina, id, parte] = useRota();
+  const mudarLista = (c: Coeficiente[]) => {
+    setLista(c);
     setFalha(!salvarCoeficientes(c));
   };
+  const coef: Coeficientes = { lista, guardar: (c) => mudarLista([...lista, { ...c, id: novoId() }]) };
 
   return (
     <>
@@ -58,79 +47,113 @@ export function App() {
         <a href="#/" className="marca-nome">RodoCalque</a>
         <a href="#/ajustes">Ajustes</a>
       </header>
-      {falhaAoSalvar && (
-        <p className="aviso erro" role="alert">
-          O navegador não deixou salvar neste aparelho. Exporte o caso antes de fechar a página.
-        </p>
+      {falha && (
+        <p className="aviso erro" role="alert">O navegador não deixou salvar neste aparelho. Exporte o acidente antes de fechar a página.</p>
       )}
       <main>
-        {pagina === 'caso' && id ? (
-          <TelaCaso
-            key={id} id={id} aba={ABAS.some(([a]) => a === aba) ? (aba as Aba) : 'campo'}
-            ajustes={ajustes} coeficientes={coeficientes} mudarCoeficientes={mudarCoeficientes}
-            avisarFalha={setFalha}
-          />
+        {pagina === 'a' && id ? (
+          <TelaAcidente key={id} id={id} parte={parte} coef={coef} avisarFalha={setFalha} />
         ) : pagina === 'ajustes' ? (
-          <TelaAjustes
-            ajustes={ajustes} mudar={mudarAjustes}
-            coeficientes={coeficientes} mudarCoeficientes={mudarCoeficientes}
-          />
+          <TelaAjustes lista={lista} mudar={mudarLista} />
         ) : (
-          <TelaInicio
-            restaurar={(copia) => {
-              mudarAjustes(copia.ajustes);
-              const novos = copia.coeficientes.filter((n) => !coeficientes.some((c) => c.id === n.id));
-              mudarCoeficientes([...coeficientes, ...novos]);
-            }}
-            temAjustes={!!(ajustes.nome || ajustes.cadastro)}
-          />
+          <TelaInicio juntar={(novos) => mudarLista([...lista, ...novos.filter((n) => !lista.some((c) => c.id === n.id))])} />
         )}
       </main>
     </>
   );
 }
 
+const titulo = (a: Acidente): string =>
+  a.titulo.trim() || a.calculos.map((c) => c.quem.trim() || NOME[c.tipo]).filter((x, k, l) => l.indexOf(x) === k).join(', ') || 'Acidente sem nome';
+
+/* ---------- Escolha do método ---------- */
+
+const GRUPOS: [string, Tipo[]][] = [
+  ['Achar a velocidade', ['trechos', 'curva', 'salto', 'projecao', 'colisao', 'video']],
+  ['Esclarecer o acidente', ['evitar', 'pista']],
+];
+
+function Metodos({ escolher }: { escolher: (t: Tipo) => void }) {
+  return GRUPOS.map(([nome, tipos]) => (
+    <section key={nome} className="metodos">
+      <h2>{nome}</h2>
+      <ul>
+        {tipos.map((t) => (
+          <li key={t}>
+            <button type="button" onClick={() => escolher(t)}>
+              <strong>{NOME[t]}</strong>
+              <span>{QUANDO[t]}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ));
+}
+
 /* ---------- Início ---------- */
 
-function TelaInicio({
-  restaurar, temAjustes,
-}: {
-  restaurar: (c: { ajustes: Ajustes; coeficientes: Coeficiente[] }) => void;
-  temAjustes: boolean;
-}) {
-  const [casos, setCasos] = useState(listarCasos);
+function TelaInicio({ juntar }: { juntar: (c: Coeficiente[]) => void }) {
+  const [acidentes, setAcidentes] = useState(listarAcidentes);
   const [msg, setMsg] = useState('');
   const arquivo = useRef<HTMLInputElement>(null);
 
-  const criar = () => {
-    const c = novoCaso();
-    if (salvarCaso(c)) ir(`#/caso/${c.id}/campo`);
+  const abrir = (a: Acidente, parte = '') => {
+    if (salvarAcidente(a)) ir(`#/a/${a.id}${parte && `/${parte}`}`);
     else setMsg('O navegador não deixou salvar neste aparelho. Abra fora do modo anônimo.');
   };
-
   const importar = async (f: File) => {
     const lido = lerArquivo(await f.text());
-    if (!lido) return setMsg('Este arquivo não é um caso do RodoCalque.');
+    if (!lido) return setMsg('Este arquivo não é do RodoCalque 2.');
     let n = 0;
-    for (const c of lido.casos) {
-      const atual = abrirCaso(c.id);
-      if (atual && atual.alteradoEm > c.alteradoEm &&
-        !confirm(`"${titulo(c)}" já está neste aparelho em versão mais recente. Trocar pela do arquivo?`)) continue;
-      if (salvarCaso(c)) n += 1;
+    for (const a of lido.acidentes) {
+      const atual = abrirAcidente(a.id);
+      if (atual && atual.alteradoEm > a.alteradoEm &&
+        !confirm(`"${titulo(a)}" já está neste aparelho em versão mais recente. Trocar pela do arquivo?`)) continue;
+      if (salvarAcidente(a)) n += 1;
     }
-    if (lido.copia && (!temAjustes || confirm('Trocar também o nome e o cadastro pelos do arquivo?'))) restaurar(lido.copia);
-    setCasos(listarCasos());
-    setMsg(n === 1 ? '1 caso importado.' : `${n} casos importados.`);
+    if (lido.coeficientes.length) juntar(lido.coeficientes);
+    setAcidentes(listarAcidentes());
+    setMsg(n === 1 ? '1 acidente importado.' : `${n} acidentes importados.`);
   };
 
   return (
     <div className="estreito">
-      <div className="cabecalho">
-        <h1>Casos</h1>
-        <div className="acoes">
-          <button type="button" onClick={() => arquivo.current?.click()}>Importar</button>
-          <button type="button" className="principal" onClick={criar}>Novo caso</button>
-        </div>
+      {acidentes.length > 0 && (
+        <section>
+          <h1>Acidentes</h1>
+          <ul className="casos">
+            {acidentes.map((a) => (
+              <li key={a.id}>
+                <a href={`#/a/${a.id}`}>
+                  <strong>{titulo(a)}</strong>
+                  <span>{a.calculos.length === 1 ? '1 cálculo' : `${a.calculos.length} cálculos`}, {dataCurta(a.alteradoEm)}</span>
+                </a>
+                <button
+                  type="button" aria-label={`Apagar ${titulo(a)}`}
+                  onClick={() => {
+                    if (!confirm(`Apagar "${titulo(a)}" deste aparelho? Não dá para desfazer.`)) return;
+                    apagarAcidente(a.id);
+                    setAcidentes(listarAcidentes());
+                  }}
+                >
+                  Apagar
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {acidentes.length > 0 ? <h1 className="segundo">Novo acidente</h1> : <h1>O que o local do acidente mostra?</h1>}
+      <Metodos
+        escolher={(t) => {
+          const c = novoCalculo(t);
+          abrir(novoAcidente([c]), c.id);
+        }}
+      />
+      <div className="acoes">
+        <button type="button" onClick={() => abrir(acidenteDeExemplo())}>Ver um exemplo pronto</button>
+        <button type="button" onClick={() => arquivo.current?.click()}>Importar</button>
       </div>
       <input
         ref={arquivo} type="file" accept=".json,application/json" hidden
@@ -141,216 +164,254 @@ function TelaInicio({
         }}
       />
       {msg && <p className="aviso" role="status">{msg}</p>}
-      {casos.length === 0 ? (
-        <p className="vazio">
-          Crie um caso ao chegar ao local. O checklist mostra o que falta medir antes de sair, e o texto do laudo
-          se monta com o que for preenchido.
-        </p>
-      ) : (
-        <ul className="casos">
-          {casos.map((c) => (
-            <li key={c.id}>
-              <a href={`#/caso/${c.id}/campo`}>
-                <strong>{titulo(c)}</strong>
-                <span>{[c.natureza && c.numero ? c.natureza : '', c.local.municipio, dataCurta(c.exame.data)].filter(Boolean).join(' · ') || 'Sem dados ainda'}</span>
-              </a>
-              <button
-                type="button" aria-label={`Apagar ${titulo(c)}`}
-                onClick={() => {
-                  if (!confirm(`Apagar "${titulo(c)}" deste aparelho? Não dá para desfazer.`)) return;
-                  apagarCaso(c.id);
-                  setCasos(listarCasos());
-                }}
-              >
-                Apagar
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="rodape">
-        Os casos ficam só neste aparelho e neste navegador. Para levar do celular ao computador, exporte o caso e
-        importe no outro.
-      </p>
+      <p className="rodape">Tudo fica só neste aparelho e neste navegador. Para levar do celular ao computador, exporte e importe no outro.</p>
     </div>
   );
 }
 
-const titulo = (c: Caso): string => (c.numero ? `Laudo ${c.numero}` : c.natureza || 'Caso sem número');
+/* ---------- Acidente ---------- */
 
-/* ---------- Caso ---------- */
+function TelaAcidente({ id, parte, coef, avisarFalha }: { id: string; parte?: string; coef: Coeficientes; avisarFalha: (f: boolean) => void }) {
+  const [ac, setAc] = useState(() => abrirAcidente(id));
+  const atual = useRef(ac);
 
-function TelaCaso({
-  id, aba, ajustes, coeficientes, mudarCoeficientes, avisarFalha,
-}: {
-  id: string;
-  aba: Aba;
-  ajustes: Ajustes;
-  coeficientes: Coeficiente[];
-  mudarCoeficientes: (c: Coeficiente[]) => void;
-  avisarFalha: (f: boolean) => void;
-}) {
-  const [caso, setCaso] = useState(() => abrirCaso(id));
-  const [abertas, setAbertas] = useState<ReadonlySet<Secao>>(() => new Set<Secao>(['exame', 'redacao']));
-  const atual = useRef(caso);
-
-  const mudar = useCallback<Mudar>((alterar) => {
+  const mudar = useCallback((alterar: (a: Acidente) => void) => {
     if (!atual.current) return;
     const novo = structuredClone(atual.current);
     alterar(novo);
     novo.alteradoEm = Date.now();
     atual.current = novo;
-    setCaso(novo);
-    avisarFalha(!salvarCaso(novo));
+    setAc(novo);
+    avisarFalha(!salvarAcidente(novo));
   }, [avisarFalha]);
 
-  // Se o mesmo caso for alterado em outra aba, adota a versão gravada.
+  // Se o mesmo acidente for alterado em outra aba, adota a versão gravada.
   useEffect(() => {
     const f = (e: StorageEvent) => {
-      if (!ehChaveDoCaso(e.key, id)) return;
-      atual.current = abrirCaso(id);
-      setCaso(atual.current);
+      if (!ehChaveDoAcidente(e.key, id)) return;
+      atual.current = abrirAcidente(id);
+      setAc(atual.current);
     };
     addEventListener('storage', f);
     return () => removeEventListener('storage', f);
   }, [id]);
 
-  const faltas = useMemo(() => (caso ? pendencias(caso, ajustes) : []), [caso, ajustes]);
+  if (!ac) return <p className="estreito vazio">Este acidente não está neste aparelho. <a href="#/">Voltar ao início</a></p>;
 
-  if (!caso) return <p className="vazio">Este caso não está neste aparelho. <a href="#/">Ver os casos</a></p>;
-
-  const alternar = (s: Secao) =>
-    setAbertas((a) => {
-      const n = new Set(a);
-      if (!n.delete(s)) n.add(s);
-      return n;
-    });
-
-  const irPara = (p: Pendencia) => {
-    if (p.secao === 'ajustes') return ir('#/ajustes');
-    ir(`#/caso/${id}/${ABA_DA_SECAO[p.secao]}`);
-    setAbertas((a) => new Set(a).add(p.secao));
-    // Espera a aba e a seção aparecerem.
-    setTimeout(() => {
-      const alvo = (p.itemId && document.getElementById(`${p.secao}-${p.itemId}`)) || document.getElementById(`secao-${p.secao}`);
-      alvo?.scrollIntoView({ block: 'start' });
-    }, 60);
+  const adicionar = (t: Tipo) => {
+    const nomes = [...new Set(ac.calculos.map((c) => c.quem.trim()).filter(Boolean))];
+    const c = novoCalculo(t, nomes.length === 1 ? nomes[0] : '');
+    mudar((a) => { a.calculos.push(c); });
+    ir(`#/a/${id}/${c.id}`);
   };
 
-  const comum = { caso, mudar, abertas, alternar, faltas };
+  if (parte === 'novo')
+    return (
+      <div className="estreito">
+        <a href={`#/a/${id}`}>Voltar ao acidente</a>
+        <h1>Adicionar cálculo</h1>
+        <Metodos escolher={adicionar} />
+      </div>
+    );
+
+  const calc = ac.calculos.find((c) => c.id === parte);
+  if (calc) return <TelaCalculo key={calc.id} ac={ac} calc={calc} mudar={mudar} coef={coef} />;
+
+  return (
+    <div className="estreito">
+      <Texto rotulo="Nome deste acidente" valor={ac.titulo} mudar={(v) => mudar((a) => { a.titulo = v; })} exemplo="Laudo, rodovia ou data" />
+      <Numero
+        rotulo="Velocidade regulamentada" unidade="km/h" valor={ac.limite} mudar={(v) => mudar((a) => { a.limite = v; })}
+        dica="Aparece como referência no quadro e em “Dava para evitar?”."
+      />
+      <Quadro ac={ac} />
+      <section>
+        <h2>Cálculos</h2>
+        <ul className="casos">
+          {ac.calculos.map((c) => (
+            <li key={c.id}>
+              <a href={`#/a/${id}/${c.id}`}>
+                <strong>{maiuscula([c.quem.trim(), NOME[c.tipo].toLocaleLowerCase('pt-BR')].filter(Boolean).join(', '))}</strong>
+                <span>{resumo(avaliar(ac, c))}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <div className="acoes">
+        <a className="botao principal" href={`#/a/${id}/novo`}>Adicionar cálculo</a>
+        <Copiar ac={ac} calculos={ac.calculos} rotulo="Copiar memorial" />
+        <button type="button" onClick={() => baixar(nomeDeArquivo(ac), JSON.stringify(ac))}>Exportar</button>
+      </div>
+    </div>
+  );
+}
+
+const resumo = (a: Avaliacao): string =>
+  a.estado === 'falta'
+    ? 'Incompleto'
+    : a.estado === 'erro'
+      ? a.erros[0]!
+      : (a.evitar?.conclusao ?? a.saidas.map((s) => `${a.saidas.length > 1 ? `${s.quem}: ` : ''}${velocidadeEmTexto(s.v, s.minima)}`).join('; '));
+
+function Copiar({ ac, calculos, rotulo }: { ac: Acidente; calculos: Calculo[]; rotulo: string }) {
+  const [msg, setMsg] = useState('');
+  const ps = memorial(ac, calculos);
+  return (
+    <button
+      type="button" disabled={!ps.length} aria-live="polite"
+      onClick={async () => {
+        setMsg((await copiarFormatado(memorialEmHtml(ps), memorialEmTexto(ps))) ? 'Copiado' : 'O navegador não deixou copiar');
+        setTimeout(() => setMsg(''), 2500);
+      }}
+    >
+      {msg || rotulo}
+    </button>
+  );
+}
+
+/* ---------- Cálculo ---------- */
+
+function TelaCalculo({ ac, calc, mudar, coef }: { ac: Acidente; calc: Calculo; mudar: (f: (a: Acidente) => void) => void; coef: Coeficientes }) {
+  const a = avaliar(ac, calc);
+  const mudarCalculo = (f: (c: Calculo) => void) =>
+    mudar((x) => {
+      const c = x.calculos.find((y) => y.id === calc.id);
+      if (c) f(c);
+    });
+  const usadoPor = ac.calculos.filter((c) => Object.entries(c.campos).some(([k, v]) => k.endsWith('_de') && v.startsWith(`${calc.id}:`)));
   return (
     <>
-      <div className="barra-caso">
-        <div className="barra-dentro">
-          <input
-            className="numero-laudo" aria-label="Número do laudo" placeholder="Nº do laudo (2026 12 PC ...)"
-            value={caso.numero} onChange={(e) => mudar((c) => { c.numero = e.target.value; })}
+      <div className="calculo">
+        <div className="calculo-form">
+          <a href={`#/a/${ac.id}`}>Voltar ao acidente</a>
+          <h1>{NOME[calc.tipo]}</h1>
+          <Texto
+            rotulo={calc.tipo === 'projecao' ? 'Pessoa' : calc.tipo === 'colisao' ? 'Veículo (V1)' : 'Veículo'}
+            valor={calc.quem} mudar={(v) => mudarCalculo((c) => { c.quem = v; })}
+            exemplo={calc.tipo === 'projecao' ? 'Condutor da motocicleta' : 'Automóvel'}
           />
-          <button type="button" onClick={() => baixar(nomeDeArquivo(caso, 'json'), JSON.stringify(caso), 'application/json')}>
-            Exportar
+          <Formulario ac={ac} calc={calc} mudar={mudarCalculo} coef={coef} />
+          <button
+            type="button" className="remover"
+            onClick={() => {
+              const aviso = usadoPor.length ? ' Outro cálculo usa este resultado e ficará incompleto.' : '';
+              if (!confirm(`Remover este cálculo?${aviso}`)) return;
+              mudar((x) => { x.calculos = x.calculos.filter((c) => c.id !== calc.id); });
+              ir(`#/a/${ac.id}`);
+            }}
+          >
+            Remover este cálculo
           </button>
         </div>
-        <nav className="abas" aria-label="Etapas do caso">
-          {ABAS.map(([a, nome]) => (
-            <a key={a} href={`#/caso/${id}/${a}`} aria-current={aba === a ? 'page' : undefined}>{nome}</a>
-          ))}
-        </nav>
+        <Resultado ac={ac} calc={calc} a={a} />
       </div>
-      <Checklist faltas={faltas} irPara={irPara} aba={aba} />
-      {aba === 'campo' && <AbaCampo {...comum} />}
-      {aba === 'velocidade' && (
-        <AbaVelocidade caso={caso} mudar={mudar} coeficientes={coeficientes} mudarCoeficientes={mudarCoeficientes} />
-      )}
-      {aba === 'laudo' && <AbaLaudo {...comum} ajustes={ajustes} />}
+      <a
+        className={`barra-resultado${a.estado === 'ok' ? '' : ' falta'}`} href="#resultado"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('resultado')?.scrollIntoView();
+        }}
+      >
+        {a.estado === 'falta' ? (a.faltas.length === 1 ? `Falta: ${a.faltas[0]}` : `Faltam ${a.faltas.length} dados`) : resumo(a)}
+      </a>
     </>
   );
 }
 
-function Checklist({ faltas, irPara, aba }: { faltas: Pendencia[]; irPara: (p: Pendencia) => void; aba: Aba }) {
-  const [aberto, setAberto] = useState(false);
-  const campo = faltas.filter((p) => p.fase === 'campo');
-  const gabinete = faltas.filter((p) => p.fase === 'gabinete');
-  const resumo =
-    campo.length > 0
-      ? `${campo.length === 1 ? 'Falta 1 item' : `Faltam ${campo.length} itens`} antes de sair do local`
-      : gabinete.length > 0
-        ? `Campo completo. ${gabinete.length === 1 ? 'Falta 1 item' : `Faltam ${gabinete.length} itens`} no gabinete`
-        : 'Tudo preenchido';
-  const grupo = (nome: string, lista: Pendencia[]) =>
-    lista.length > 0 && (
-      <div key={nome}>
-        <h3>{nome}</h3>
-        <ul>
-          {lista.map((p, k) => (
-            <li key={k}>
-              <button type="button" className={p.alerta ? 'alerta' : ''} onClick={() => { setAberto(false); irPara(p); }}>
-                {p.alerta ? `Confira: ${p.texto}` : p.texto}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  const grupos = [grupo('No local', campo), grupo('No gabinete', gabinete)];
+function Resultado({ ac, calc, a }: { ac: Acidente; calc: Calculo; a: Avaliacao }) {
+  const limite = lerNumero(ac.limite);
+  const comparacao = (s: Saida) => {
+    if (!limite || s.permitida) return null;
+    const r = compararComLimite(s, limite);
+    return r === 'acima' ? `Acima do limite de ${numero(limite)} km/h em toda a faixa.`
+      : r === 'dentro' ? `Nesse momento, não passava do limite de ${numero(limite)} km/h. Antes dele, podia vir mais rápido.`
+        : `Não permite afirmar se passava do limite de ${numero(limite)} km/h.`;
+  };
   return (
-    <section className={`checklist${campo.length ? ' falta' : ''}`}>
-      <button type="button" className="resumo" aria-expanded={aberto} disabled={!faltas.length} onClick={() => setAberto(!aberto)}>
-        <span>{resumo}</span>
-        {faltas.length > 0 && <span>{aberto ? 'Fechar' : 'Ver'}</span>}
-      </button>
-      {aberto && <div className="faltas">{aba === 'campo' ? grupos : grupos.reverse()}</div>}
+    <section className="resultado" id="resultado" aria-label="Resultado">
+      {a.estado === 'falta' && (
+        <>
+          <h2>Falta informar</h2>
+          <ul>{a.faltas.map((f) => <li key={f}>{maiuscula(f)}</li>)}</ul>
+        </>
+      )}
+      {a.estado === 'erro' && (
+        <>
+          <h2>Confira os dados</h2>
+          {a.erros.map((e) => <p key={e} className="erro">{e}</p>)}
+        </>
+      )}
+      {a.estado === 'ok' && (
+        <>
+          {a.evitar && <p className="veredito">{a.evitar.conclusao}</p>}
+          {a.saidas.map((s) => (
+            <div key={s.id} className={a.evitar ? 'valor menor' : 'valor'}>
+              {a.saidas.length > 1 && <span>{s.quem}</span>}
+              <p><b>{velocidadeEmTexto(s.v, s.minima).replace(' km/h', '')}</b> km/h</p>
+              <span>{s.instante}</span>
+              {comparacao(s) && <span>{comparacao(s)}</span>}
+            </div>
+          ))}
+          {a.evitar && <LinhaDoTempo e={a.evitar} s={velocidadeUsada(ac, calc)} />}
+          {a.detalhes.map((d) => <p key={d}>{d}</p>)}
+          {a.maisPesa && <p>O que mais alarga essa faixa: <b>{a.maisPesa}</b>. Medir melhor esse dado é o que mais ajuda.</p>}
+          {a.alertas.map((x) => <p key={x} className="erro">{x}</p>)}
+          {a.semFonte && <p className="erro">Falta a fonte do atrito. Sem ela, o resultado não se sustenta num laudo.</p>}
+        </>
+      )}
+      <div>
+        <h3>Só vale se</h3>
+        <ul>{SO_VALE_SE[calc.tipo].map((x) => <li key={x}>{x}</li>)}</ul>
+      </div>
+      {a.estado === 'ok' && (
+        <details>
+          <summary>Memorial de cálculo</summary>
+          {memorial(ac, [calc]).map((p) => <p key={p.titulo}><b>{p.titulo}</b> {p.texto}</p>)}
+        </details>
+      )}
+      <Copiar ac={ac} calculos={[calc]} rotulo="Copiar memorial" />
     </section>
   );
 }
 
+/** Velocidade que alimentou "Dava para evitar?", para o rótulo do gráfico. */
+function velocidadeUsada(ac: Acidente, calc: Calculo): Saida | undefined {
+  const [idCalculo, idSaida] = (calc.campos.v_de ?? '').split(':');
+  const origem = ac.calculos.find((c) => c.id === idCalculo);
+  if (!origem) return undefined;
+  const r = avaliar(ac, origem);
+  return r.estado === 'ok' ? r.saidas.find((s) => s.id === idSaida) : undefined;
+}
+
 /* ---------- Ajustes ---------- */
 
-function TelaAjustes({
-  ajustes, mudar, coeficientes, mudarCoeficientes,
-}: {
-  ajustes: Ajustes;
-  mudar: (a: Ajustes) => void;
-  coeficientes: Coeficiente[];
-  mudarCoeficientes: (c: Coeficiente[]) => void;
-}) {
+function TelaAjustes({ lista, mudar }: { lista: Coeficiente[]; mudar: (c: Coeficiente[]) => void }) {
   return (
     <div className="estreito">
       <h1>Ajustes</h1>
-      <section className="cartao">
-        <h2>Assinatura do laudo</h2>
-        <Texto rotulo="Nome completo" valor={ajustes.nome} mudar={(nome) => mudar({ ...ajustes, nome })} />
-        <Texto rotulo="Cadastro" valor={ajustes.cadastro} mudar={(cadastro) => mudar({ ...ajustes, cadastro })} />
-        <Texto rotulo="Cidade" valor={ajustes.cidade} mudar={(cidade) => mudar({ ...ajustes, cidade })} />
-      </section>
-      <section className="cartao">
+      <section>
         <h2>Meus coeficientes de atrito</h2>
-        {coeficientes.length === 0 ? (
-          <p>
-            Nenhum ainda. Ao preencher um cálculo na aba Velocidade, salve ali o coeficiente com a fonte (livro, edição
-            e página) para usar de novo.
-          </p>
+        {lista.length === 0 ? (
+          <p>Nenhum ainda. Ao preencher um cálculo com valor e fonte, toque em “Guardar para usar de novo”.</p>
         ) : (
-          <ul className="coeficientes">
-            {coeficientes.map((c) => (
+          <ul className="casos">
+            {lista.map((c) => (
               <li key={c.id}>
                 <div>
                   <strong>{c.descricao}</strong> μ {c.min}{c.max && c.max !== c.min ? ` a ${c.max}` : ''}
                   <p className="dica">{c.fonte}</p>
                 </div>
-                <button type="button" aria-label={`Apagar ${c.descricao}`} onClick={() => mudarCoeficientes(coeficientes.filter((x) => x.id !== c.id))}>
-                  Apagar
-                </button>
+                <button type="button" aria-label={`Apagar ${c.descricao}`} onClick={() => mudar(lista.filter((x) => x.id !== c.id))}>Apagar</button>
               </li>
             ))}
           </ul>
         )}
       </section>
-      <section className="cartao">
+      <section>
         <h2>Cópia de segurança</h2>
-        <p>Limpar os dados do navegador apaga os casos. Guarde uma cópia de tempos em tempos, em lugar restrito: ela contém dados de vítimas.</p>
-        <button type="button" onClick={() => baixar(`rodocalque-copia-${hoje()}.json`, JSON.stringify(copiaCompleta()), 'application/json')}>
-          Exportar tudo
-        </button>
+        <p>Limpar os dados do navegador apaga os acidentes. Guarde uma cópia de tempos em tempos.</p>
+        <button type="button" onClick={() => baixar(`rodocalque-copia-${hoje()}.json`, JSON.stringify(copiaCompleta()))}>Exportar tudo</button>
       </section>
       <p className="rodape">RodoCalque, versão {VERSAO}</p>
     </div>

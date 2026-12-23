@@ -1,7 +1,7 @@
 {
   "name": "RodoCalque",
   "short_name": "RodoCalque",
-  "description": "Assistente de laudo de acidente de trânsito.",
+  "description": "Cálculo de velocidade em acidentes de trânsito.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",
